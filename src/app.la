@@ -39,31 +39,6 @@ impl<M: Sendable> Inbox<M> {
         let _ = self.tx.try_send(m);
         raw.lgtk_loop_wake();
     }
-
-    /** `msg` addressed to this inbox, for a callback to post: see `Posting`. */
-    public fun letter(self, msg: M): Posting = Letter { inbox: self, msg: msg };
-}
-
-/**
- * A message addressed to an inbox, posted each time `post` is called. It is
- * `Sendable` whatever the message's type, so a callback in a generic
- * function can capture it: lughac 0.18.24 refuses any closure passed as a
- * `direct` callback inside a generic function (lugha's BUGS.md), so such a
- * function builds its callback in a plain one that captures a `Posting`.
- */
-public interface Posting: Sendable {
-    fun post(self);
-}
-
-struct Letter<M: Sendable> {
-    inbox: Inbox<M>,
-    msg: M,
-}
-
-impl<M: Sendable> Posting for Letter<M> {
-    fun post(self) {
-        self.inbox.send(self.msg);
-    }
 }
 
 /** What the application itself posts to its loop. */

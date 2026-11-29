@@ -5,6 +5,6 @@
  * come along without a change here.
  */
 
-public import app { Application, Inbox, Letters, Posting, run, run_opening };
+public import app { Application, Inbox, Letters, run, run_opening };
 public import widgets { Widget, Window, Box, Button, Label, Entry };
 public import raw { * };

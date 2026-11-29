@@ -4,7 +4,7 @@
  */
 
 import raw;
-import app { Application, Inbox, Posting };
+import app { Application, Inbox };
 
 /** Anything GTK can show: every widget here is one, so containers take any of them. */
 public interface Widget {
@@ -18,18 +18,6 @@ fun set_margin(w: raw.GtkWidget, px: i32) {
     raw.gtk_widget_set_margin_end(w, px);
     raw.gtk_widget_set_margin_top(w, px);
     raw.gtk_widget_set_margin_bottom(w, px);
-}
-
-/** Posts `letter` each time `w` emits `signal` (a signal whose handler takes only the widget). */
-fun post_on(w: raw.GtkWidget, signal: string, letter: Posting) {
-    raw.connect_widget(
-        w,
-        signal,
-        fun(x: raw.GtkWidget) {
-            letter.post();
-        },
-        0,
-    );
 }
 
 /** A top-level window of an application. */
@@ -131,7 +119,14 @@ impl Button {
 
     /** Posts `msg` to `inbox` each time the button is clicked. */
     public fun on_click<M: Sendable>(self, inbox: Inbox<M>, msg: M) {
-        post_on(self.ptr, "clicked", inbox.letter(msg));
+        raw.connect_widget(
+            self.ptr,
+            "clicked",
+            fun(b: raw.GtkWidget) {
+                inbox.send(msg);
+            },
+            0,
+        );
     }
 
     /** Leaves `px` pixels of space on all four sides. */
