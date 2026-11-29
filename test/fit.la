@@ -3,7 +3,6 @@
 // rest, and shows "more" only then; its minimum is "more"'s; how many are
 // hidden is kept, and `hidden-changed` fires from an idle once it changes.
 // Needs a display.
-import std.env;
 import gtk {
     Application,
     GrapheneRect,
@@ -51,11 +50,11 @@ fun measured(w: GtkWidget, orientation: i32): (i32, i32) {
 fun x_in(w: GtkWidget, fit: GtkWidget): i32 {
     let mut b = GrapheneRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
     let ok = gtk_widget_compute_bounds(w, fit, out b);
-    if ok == 0 { -1 } else { b.x as i32 }
+    if ok == 0 { -1 } else { b.x.floor<i32>() }
 }
 
-@test
-fun a_fit_shows_the_children_that_fit_and_more_after_them() {
+@test(integration)
+fun a_fit_shows_the_children_that_fit_and_more_after_them(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -67,7 +66,7 @@ fun a_fit_shows_the_children_that_fit_and_more_after_them() {
             ys
         });
     };
-    run("org.lugha.test.fit", fun(a: Application) {
+    run("org.lugha.test.fit", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let fit = lgtk_fit_new();
         gtk_window_set_child(window, fit);
@@ -83,13 +82,28 @@ fun a_fit_shows_the_children_that_fit_and_more_after_them() {
         lgtk_fit_set_row(fit, Some(row));
         lgtk_fit_set_more(fit, Some(more));
         note("kept {lgtk_fit_get_row(fit) == Some(row)} {lgtk_fit_get_more(fit) == Some(more)}");
-        note("asks {measured(fit, 0)} {measured(fit, 1)}");
-        let changes = Ref.new(0);
+        note("asks {measured(fit, 0).debug()} {measured(fit, 1).debug()}");
+        // A GTK handler may capture only Sendable values: it sends, and
+        // `changes` counts what arrived so far.
+        let (said, heard) = Chan<i64>.unbounded();
+        let count = Ref.new(0);
+        let changes = fun(): i64 {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(_) => count.update(fun(n) = n + 1),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+            count.get()
+        };
         connect_widget(
             fit,
             "hidden-changed",
             fun(w: GtkWidget) {
-                changes.update(fun(n) = n + 1);
+                let _ = said.try_send(1);
             },
             0,
         );
@@ -121,10 +135,13 @@ fun a_fit_shows_the_children_that_fit_and_more_after_them() {
         gtk_widget_set_direction(fit, 2);
         gtk_widget_set_direction(row, 2);
         note("right to left {at(128)}, first at {x_in(kids[0], fit)}");
-        note("signals so far {changes.get()}");
-        g_timeout_add_full(0, 50, fun() {
-            note("signals after the loop {changes.get()}");
+        note("signals so far {changes()}");
+        let later = a.inbox(fun(u: ()) {
+            note("signals after the loop {changes()}");
             a.quit();
+        });
+        g_timeout_add_full(0, 50, fun(): i32 {
+            later.send(());
             0
         });
     });

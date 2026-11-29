@@ -1,27 +1,31 @@
 // A check button: setting it from code fires `toggled`, as a user's click
 // would, and its state and label read back. Needs a display.
-import std.env;
 import gtk { Application, run };
 import gtk.raw;
 
-@test
-fun a_check_button_toggles_and_reads_back() {
+@test(integration)
+fun a_check_button_toggles_and_reads_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
     let label = Ref.new("");
-    run("org.lugha.test.check", fun(a: Application) {
+    run("org.lugha.test.check", fs, net, fun(a: Application) {
         let check = raw.gtk_check_button_new_with_label("Done");
+        // A GTK handler may capture only Sendable values: it posts, and the
+        // loop records it.
+        let toggles = a.inbox(fun(active: i32) {
+            seen.update(fun(xs) {
+                let mut ys = xs;
+                ys.push(active);
+                ys
+            });
+        });
         raw.connect_widget(
             check,
             "toggled",
             fun(c: raw.GtkWidget) {
-                seen.update(fun(xs) {
-                    let mut ys = xs;
-                    ys.push(raw.gtk_check_button_get_active(c));
-                    ys
-                });
+                toggles.send(raw.gtk_check_button_get_active(c));
             },
             0,
         );

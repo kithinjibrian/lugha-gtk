@@ -1,6 +1,5 @@
 // GLib timers on a running main loop: a one-off timer, a repeating one that
 // stops itself, a removed one that never fires, and the clocks. Needs a display.
-import std.env;
 import gtk {
     Application,
     g_get_monotonic_time,
@@ -13,8 +12,8 @@ import gtk {
     run,
 };
 
-@test
-fun timers_fire_repeat_stop_and_can_be_removed() {
+@test(integration)
+fun timers_fire_repeat_stop_and_can_be_removed(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -28,25 +27,42 @@ fun timers_fire_repeat_stop_and_can_be_removed() {
     };
     let title = Ref.new("");
     let start = g_get_monotonic_time();
-    run("org.lugha.test.timers", fun(a: Application) {
+    run("org.lugha.test.timers", fs, net, fun(a: Application) {
         // A window keeps the application running while the timers fire.
         let window = gtk_application_window_new(a.handle());
         gtk_window_set_title(window, "Timers");
         title.set(gtk_window_get_title(window).unwrap_or("?"));
+        // A timer may capture only Sendable values: it posts what happened,
+        // and the loop keeps count, stopping the repeating one after three.
+        let ticks = Ref.new(0);
+        let repeating: Ref<u32> = Ref.new(0);
+        let said = a.inbox(fun(what: string) {
+            if what == "tick" {
+                ticks.update(fun(n) = n + 1);
+                note("tick {ticks.get()}");
+                if ticks.get() == 3 {
+                    g_source_remove(repeating.get());
+                }
+            } else {
+                note(what);
+                if what == "once" {
+                    a.quit();
+                }
+            }
+        });
         let never = g_timeout_add_full(0, 5, fun(): i32 {
-            note("never");
+            said.send("never");
             0
         });
         g_source_remove(never);
-        let ticks = Ref.new(0);
-        g_timeout_add_full(0, 10, fun(): i32 {
-            ticks.update(fun(n) = n + 1);
-            note("tick {ticks.get()}");
-            if ticks.get() < 3 { 1 } else { 0 }
-        });
+        // Returning 1 keeps a timer going.
+        repeating.set(g_timeout_add_full(0, 10, fun(): i32 {
+            said.send("tick");
+            1
+        }));
+        // Returning 0 stops it after one call.
         g_timeout_add_full(0, 80, fun(): i32 {
-            note("once");
-            a.quit();
+            said.send("once");
             0
         });
     });

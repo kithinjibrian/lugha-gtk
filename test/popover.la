@@ -1,6 +1,5 @@
 // A popover of any content: its child, its side and its arrow set and read
 // back, parented to a widget. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_box_new,
@@ -17,13 +16,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_popovers_child_side_and_arrow_read_back() {
+@test(integration)
+fun a_popovers_child_side_and_arrow_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.popover", fun(a: Application) {
+    run("org.lugha.test.popover", fs, net, fun(a: Application) {
         let anchor = gtk_box_new(0, 0);
         let pop = gtk_popover_new();
         gtk_widget_set_parent(pop, anchor);

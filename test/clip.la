@@ -3,7 +3,6 @@
 // sticks out is cut off and measured; `overflow-changed` fires from an idle
 // once the overflow changes. Measured for a size the other way, it never
 // measures its child for less than the child needs that way. Needs a display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -49,8 +48,8 @@ fun measured_for(w: GtkWidget, orientation: i32, for_size: i32): (i32, i32) {
     (minimum, natural)
 }
 
-@test
-fun a_clip_asks_for_nothing_and_measures_what_sticks_out() {
+@test(integration)
+fun a_clip_asks_for_nothing_and_measures_what_sticks_out(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -62,7 +61,7 @@ fun a_clip_asks_for_nothing_and_measures_what_sticks_out() {
             ys
         });
     };
-    run("org.lugha.test.clip", fun(a: Application) {
+    run("org.lugha.test.clip", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let clip = lgtk_clip_new();
         gtk_window_set_child(window, clip);
@@ -75,12 +74,27 @@ fun a_clip_asks_for_nothing_and_measures_what_sticks_out() {
         let (min_w, nat_w) = measured(clip, 0);
         let (min_h, nat_h) = measured(clip, 1);
         note("asks min {min_w}x{min_h} natural {nat_w}x{nat_h}");
-        let changes = Ref.new(0);
+        // A GTK handler may capture only Sendable values: it sends, and
+        // `changes` counts what arrived so far.
+        let (said, heard) = Chan<i64>.unbounded();
+        let count = Ref.new(0);
+        let changes = fun(): i64 {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(_) => count.update(fun(n) = n + 1),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+            count.get()
+        };
         connect_widget(
             clip,
             "overflow-changed",
             fun(w: GtkWidget) {
-                changes.update(fun(n) = n + 1);
+                let _ = said.try_send(1);
             },
             0,
         );
@@ -91,11 +105,14 @@ fun a_clip_asks_for_nothing_and_measures_what_sticks_out() {
         gtk_widget_allocate(clip, 300, 300, -1, None);
         note("300x300: across {lgtk_clip_overflow(clip, 1)} down {lgtk_clip_overflow(clip, 0)}");
         // The signal waits for an idle: none yet, inside this handler.
-        note("signals so far {changes.get()}");
+        note("signals so far {changes()}");
         // After GTK's loop has run: one signal for the three changes.
-        g_timeout_add_full(0, 50, fun() {
-            note("signals after the loop {changes.get()}");
+        let later = a.inbox(fun(u: ()) {
+            note("signals after the loop {changes()}");
             a.quit();
+        });
+        g_timeout_add_full(0, 50, fun(): i32 {
+            later.send(());
             0
         });
     });
@@ -110,8 +127,8 @@ fun a_clip_asks_for_nothing_and_measures_what_sticks_out() {
     ]);
 }
 
-@test
-fun a_clip_measures_its_child_for_no_less_than_its_minimum() {
+@test(integration)
+fun a_clip_measures_its_child_for_no_less_than_its_minimum(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -123,7 +140,7 @@ fun a_clip_measures_its_child_for_no_less_than_its_minimum() {
             ys
         });
     };
-    run("org.lugha.test.clip_child_minimum", fun(a: Application) {
+    run("org.lugha.test.clip_child_minimum", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let holder = gtk_box_new(1, 0);
         gtk_window_set_child(window, holder);
@@ -143,10 +160,10 @@ fun a_clip_measures_its_child_for_no_less_than_its_minimum() {
         gtk_box_append(holder, clip);
         // For less than the child's minimum the other way: the clip still
         // asks for nothing, and would like the child's size at that minimum.
-        note("height for width 0 {measured_for(clip, 1, 0)}");
-        note("width for height 100 {measured_for(clip, 0, 100)}");
+        note("height for width 0 {measured_for(clip, 1, 0).debug()}");
+        note("width for height 100 {measured_for(clip, 0, 100).debug()}");
         // For more: as before.
-        note("height for width 600 {measured_for(clip, 1, 600)}");
+        note("height for width 600 {measured_for(clip, 1, 600).debug()}");
         g_log_set_always_fatal(old);
         gtk_box_remove(holder, clip);
         a.quit();

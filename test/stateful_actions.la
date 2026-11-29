@@ -29,20 +29,26 @@ fun stateful_actions_hold_their_state_and_take_targets() {
     assert_eq(lgtk_action_state_string(radio), "Top");
     g_simple_action_set_state(radio, g_variant_new_string("Bottom"));
     assert_eq(lgtk_action_state_string(radio), "Bottom");
-    let seen: Ref<string> = Ref.new("");
+    // A GTK handler may capture only Sendable values: it sends what it got.
+    let (said, heard) = Chan<string>.unbounded();
     connect_action(
         radio,
         "activate",
         fun(a: GSimpleAction, param: Option<GVariant>) {
             match param {
-                Some(v) => seen.set(lgtk_variant_string(v)),
-                None => {}
+                .Some(v) => {
+                    let _ = said.try_send(lgtk_variant_string(v));
+                }
+                .None => {}
             }
         },
         0,
     );
     g_action_activate(radio, Some(g_variant_new_string("Right")));
-    assert_eq(seen.get(), "Right");
+    match heard.try_recv() {
+        .Ready(v) => assert_eq(v, "Right"),
+        _ => panic("activate wasn't handled during the call"),
+    }
     // An activate handler is connected: GTK leaves the state to it.
     assert_eq(lgtk_action_state_string(radio), "Bottom");
 }

@@ -1,6 +1,5 @@
 // A window's keyboard focus set and cleared: gtk_window_set_focus with a
 // widget focuses it, with None leaves nothing focused. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_application_window_new,
@@ -16,8 +15,8 @@ import gtk {
     run,
 };
 
-@test
-fun a_windows_focus_is_set_and_cleared() {
+@test(integration)
+fun a_windows_focus_is_set_and_cleared(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -29,7 +28,7 @@ fun a_windows_focus_is_set_and_cleared() {
             ys
         });
     };
-    run("org.lugha.test.focus", fun(a: Application) {
+    run("org.lugha.test.focus", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let box = gtk_box_new(1, 0);
         gtk_window_set_child(window, box);
@@ -38,8 +37,8 @@ fun a_windows_focus_is_set_and_cleared() {
         gtk_window_set_focus(window, Some(entry));
         // An entry's focus sits on the text widget inside it.
         let focused = match gtk_root_get_focus(window) {
-            Some(w) => w == entry || gtk_widget_is_ancestor(w, entry) == 1,
-            None => false,
+            .Some(w) => w == entry || gtk_widget_is_ancestor(w, entry) == 1,
+            .None => false,
         };
         note("set: in the entry {focused}");
         gtk_window_set_focus(window, None);
@@ -49,13 +48,13 @@ fun a_windows_focus_is_set_and_cleared() {
     assert_eq(seen.get(), ["set: in the entry true", "cleared: true"]);
 }
 
-@test
-fun picking_in_a_window_not_on_screen_finds_nothing() {
+@test(integration)
+fun picking_in_a_window_not_on_screen_finds_nothing(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.pick", fun(a: Application) {
+    run("org.lugha.test.pick", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let entry = gtk_entry_new();
         gtk_window_set_child(window, entry);
@@ -71,13 +70,13 @@ fun picking_in_a_window_not_on_screen_finds_nothing() {
     assert_eq(seen.get(), ["found false"]);
 }
 
-@test
-fun a_window_never_shown_is_not_active() {
+@test(integration)
+fun a_window_never_shown_is_not_active(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.active", fun(a: Application) {
+    run("org.lugha.test.active", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let active = gtk_window_is_active(window);
         seen.update(fun(xs) {

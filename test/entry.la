@@ -1,6 +1,5 @@
 // An entry's placeholder, and its "activate" signal (Enter), from code. Needs
 // a display.
-import std.env;
 import gtk {
     Application,
     connect_widget,
@@ -12,29 +11,43 @@ import gtk {
     run,
 };
 
-@test
-fun placeholders_set_and_clear_and_enter_activates() {
+@test(integration)
+fun placeholders_set_and_clear_and_enter_activates(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.entry", fun(a: Application) {
+    run("org.lugha.test.entry", fs, net, fun(a: Application) {
         let entry = gtk_entry_new();
         gtk_entry_set_placeholder_text(entry, Some("Your name"));
         let set = gtk_entry_get_placeholder_text(entry).unwrap_or("none");
         gtk_entry_set_placeholder_text(entry, None);
         let cleared = gtk_entry_get_placeholder_text(entry).unwrap_or("none");
-        let enters = Ref.new(0);
+        // A GTK handler may capture only Sendable values: it sends, and the
+        // count is what arrived during the call.
+        let (said, heard) = Chan<i64>.unbounded();
         connect_widget(
             entry,
             "activate",
             fun(e: GtkWidget) {
-                enters.update(fun(n) = n + 1);
+                let _ = said.try_send(1);
             },
             0,
         );
         emit_widget(entry, "activate");
-        seen.set([set, cleared, "{enters.get()}"]);
+        let mut enters = 0;
+        let mut more = true;
+        while more {
+            match heard.try_recv() {
+                .Ready(_) => {
+                    enters += 1;
+                }
+                .Empty | .Closed => {
+                    more = false;
+                }
+            }
+        }
+        seen.set([set, cleared, "{enters}"]);
         a.quit();
     });
     // Cleared, GTK reads it back as an empty string, not NULL.

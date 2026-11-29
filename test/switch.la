@@ -1,6 +1,5 @@
 // A switch: set and read back, and `notify::active` fires on each change.
 // Needs a display.
-import std.env;
 import gtk {
     Application,
     GParamSpec,
@@ -12,13 +11,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_switch_is_set_read_back_and_notifies() {
+@test(integration)
+fun a_switch_is_set_read_back_and_notifies(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.switch", fun(a: Application) {
+    run("org.lugha.test.switch", fs, net, fun(a: Application) {
         let note = fun(s: string) {
             seen.update(fun(xs) {
                 let mut ys = xs;
@@ -26,18 +25,34 @@ fun a_switch_is_set_read_back_and_notifies() {
                 ys
             });
         };
+        // A GTK handler may capture only Sendable values: it sends on a
+        // channel, and catch_up notes what it sent right after the call.
+        let (said, heard) = Chan<string>.unbounded();
+        let catch_up = fun() {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(m) => note(m),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+        };
         let sw = gtk_switch_new();
         note("off {gtk_switch_get_active(sw)}");
         connect_notify(
             sw,
             "notify::active",
             fun(w: GtkWidget, spec: Option<GParamSpec>) {
-                note("notified {gtk_switch_get_active(w)}");
+                let _ = said.try_send("notified {gtk_switch_get_active(w)}");
             },
             0,
         );
         gtk_switch_set_active(sw, 1);
+        catch_up();
         gtk_switch_set_active(sw, 0);
+        catch_up();
         a.quit();
     });
     assert_eq(seen.get(), ["off 0", "notified 1", "notified 0"]);

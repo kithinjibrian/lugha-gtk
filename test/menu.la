@@ -2,7 +2,6 @@
 // actions in a group on a widget (activated, and ignored when disabled), a
 // GtkPopoverMenu parented to the widget popped up and down, and click and
 // long-press gestures whose `pressed` reports where. Needs a display.
-import std.env;
 import gtk {
     Application,
     GVariant,
@@ -43,8 +42,8 @@ import gtk {
     run,
 };
 
-@test
-fun menus_actions_popovers_and_gestures_work() {
+@test(integration)
+fun menus_actions_popovers_and_gestures_work(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -56,7 +55,21 @@ fun menus_actions_popovers_and_gestures_work() {
             ys
         });
     };
-    run("org.lugha.test.menu", fun(a: Application) {
+    run("org.lugha.test.menu", fs, net, fun(a: Application) {
+        // A GTK handler may capture only Sendable values: it sends on a
+        // channel, and catch_up notes what it sent right after the calls.
+        let (said, heard) = Chan<string>.unbounded();
+        let catch_up = fun() {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(m) => note(m),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+        };
         let window = gtk_application_window_new(a.handle());
         let box = gtk_box_new(1, 0);
         gtk_window_set_child(window, box);
@@ -70,7 +83,7 @@ fun menus_actions_popovers_and_gestures_work() {
                 action,
                 "activate",
                 fun(act: GSimpleAction, param: Option<GVariant>) {
-                    note("activated {name}");
+                    let _ = said.try_send("activated {name}");
                 },
                 0,
             );
@@ -104,7 +117,7 @@ fun menus_actions_popovers_and_gestures_work() {
             click,
             "pressed",
             fun(g: GtkEventController, n: i32, x: f64, y: f64) {
-                note("clicked {n} at {x as i64},{y as i64}");
+                let _ = said.try_send("clicked {n} at {x.floor<i64>()},{y.floor<i64>()}");
             },
             0,
         );
@@ -114,13 +127,14 @@ fun menus_actions_popovers_and_gestures_work() {
             hold,
             "pressed",
             fun(g: GtkEventController, x: f64, y: f64) {
-                note("long press at {x as i64},{y as i64}");
+                let _ = said.try_send("long press at {x.floor<i64>()},{y.floor<i64>()}");
             },
             0,
         );
         gtk_widget_add_controller(box, hold);
         lgtk_emit_pressed(click, 1, 12.0, 34.0);
         lgtk_emit_pressed(hold, -1, 7.0, 8.0);
+        catch_up();
         gtk_popover_popup(popover);
         note("popped up: {gtk_widget_get_visible(popover)}");
         gtk_popover_popdown(popover);

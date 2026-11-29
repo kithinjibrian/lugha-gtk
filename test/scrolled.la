@@ -1,6 +1,5 @@
 // A scrolled window asking for its child's natural size: both
 // propagations set and read back. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_scrolled_window_get_propagate_natural_height,
@@ -13,13 +12,13 @@ import gtk {
     run,
 };
 
-@test
-fun natural_size_propagation_reads_back() {
+@test(integration)
+fun natural_size_propagation_reads_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.scrolled", fun(a: Application) {
+    run("org.lugha.test.scrolled", fs, net, fun(a: Application) {
         let s = gtk_scrolled_window_new();
         let before = [
             gtk_scrolled_window_get_propagate_natural_height(s),
@@ -38,13 +37,13 @@ fun natural_size_propagation_reads_back() {
     assert_eq(seen.get(), [0, 0, 1, 1]);
 }
 
-@test
-fun scrollbar_policies_set_and_read_back() {
+@test(integration)
+fun scrollbar_policies_set_and_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.policy", fun(a: Application) {
+    run("org.lugha.test.policy", fs, net, fun(a: Application) {
         let s = gtk_scrolled_window_new();
         // GTK's default: automatic (1) both ways.
         let before = [lgtk_scrolled_window_policy(s, 1), lgtk_scrolled_window_policy(s, 0)];

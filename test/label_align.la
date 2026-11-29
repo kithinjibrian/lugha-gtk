@@ -1,6 +1,5 @@
 // Where a label's text sits in its width (xalign) and how its wrapped lines
 // line up (justify), each set and read back. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_label_get_justify,
@@ -11,13 +10,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_labels_alignment_and_justification_read_back() {
+@test(integration)
+fun a_labels_alignment_and_justification_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.label_align", fun(a: Application) {
+    run("org.lugha.test.label_align", fs, net, fun(a: Application) {
         let label = gtk_label_new("some text");
         let note = fun(s: string) {
             seen.update(fun(xs) {

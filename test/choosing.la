@@ -2,9 +2,9 @@
 // back with no display; with one, a choose that has nothing to show is
 // answered exactly once, after the call returns. Showing the real chooser is
 // checked by eye (kivuli's example): nothing here opens one.
-import std.env;
 import gtk {
     Application,
+    Inbox,
     g_cancellable_cancel,
     g_cancellable_new,
     g_cancellable_unref,
@@ -31,7 +31,9 @@ import gtk {
     run,
 };
 
-fun has_display(): bool = env.get("DISPLAY").is_some() || env.get("WAYLAND_DISPLAY").is_some();
+fun has_display(env: Env): bool = env.get("DISPLAY").is_some() || env.get(
+    "WAYLAND_DISPLAY",
+).is_some();
 
 @test
 fun a_dialog_reads_back_its_title_modal_and_initial_name() {
@@ -64,6 +66,18 @@ fun filters_are_kept_in_order() {
     gtk_file_dialog_unref(dialog);
 }
 
+/** What the loop is told: an answer (which choose, and the path), or to quit. */
+enum Event {
+    Answer(i64, Option<string>),
+    Quit,
+}
+
+/** Posts `Quit` to `events` after `ms` milliseconds; the timer's id, to remove it. */
+fun later(events: Inbox<Event>, ms: u32): u32 = g_timeout_add_full(0, ms, fun(): i32 {
+    events.send(Event.Quit);
+    0
+});
+
 /**
  * In one running application (`id`), starts a choose for each mode in
  * `modes`, with an already-cancelled cancellable when `cancel`, and gives
@@ -71,15 +85,37 @@ fun filters_are_kept_in_order() {
  * its call returned. Quits 300 ms after the last first answer, so a second
  * would be seen; after 5 s otherwise.
  */
-fun answers(id: string, modes: i32[], cancel: bool): (Option<string>[][], bool) {
+fun answers(id: string, modes: i32[], cancel: bool, fs: Fs, net: Net): (Option<string>[][], bool) {
     let got: Ref<Option<string>[][]> = Ref.new([]);
     let early = Ref.new(false);
-    run(id, fun(a: Application) {
+    run(id, fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
-        let fallback = g_timeout_add_full(0, 5000, fun(): i32 {
-            a.quit();
-            0
+        let fallback: Ref<u32> = Ref.new(0);
+        let quitting = Ref.new(false);
+        // GTK's callbacks may capture only Sendable values: they post, and
+        // the loop records.
+        let (events, letters) = Inbox<Event>.new();
+        a.receive(letters, fun(e: Event) {
+            match e {
+                .Quit => a.quit(),
+                .Answer(at, path) => {
+                    got.update(fun(xs) {
+                        let mut ys = xs;
+                        ys[at].push(path);
+                        ys
+                    });
+                    let all = got.get().len == modes.len && got.get().all(fun(x) = x.len > 0);
+                    if all && !quitting.get() {
+                        quitting.set(true);
+                        g_source_remove(fallback.get());
+                        later(events, 300);
+                    }
+                }
+            }
         });
+        fallback.set(later(events, 5000));
+        // Sent during a choose's call if it answered at once: it mustn't.
+        let (said, heard) = Chan<i64>.unbounded();
         let mut i = 0;
         while i < modes.len {
             let at = i;
@@ -88,7 +124,6 @@ fun answers(id: string, modes: i32[], cancel: bool): (Option<string>[][], bool) 
                 ys.push([]);
                 ys
             });
-            let returned = Ref.new(false);
             let dialog = gtk_file_dialog_new();
             let cancellable = g_cancellable_new();
             if cancel {
@@ -97,24 +132,13 @@ fun answers(id: string, modes: i32[], cancel: bool): (Option<string>[][], bool) 
             lgtk_file_dialog_choose(dialog, Some(window), modes[i], Some(cancellable), fun(
                 path: Option<string>,
             ) {
-                if !returned.get() {
-                    early.set(true);
-                }
-                got.update(fun(xs) {
-                    let mut ys = xs;
-                    ys[at].push(path);
-                    ys
-                });
-                let all = got.get().len == modes.len && got.get().all(fun(x) = x.len > 0);
-                if all {
-                    g_timeout_add_full(0, 300, fun(): i32 {
-                        g_source_remove(fallback);
-                        a.quit();
-                        0
-                    });
-                }
+                let _ = said.try_send(at);
+                events.send(Event.Answer(at, path));
             });
-            returned.set(true);
+            match heard.try_recv() {
+                .Ready(_) => early.set(true),
+                _ => {}
+            }
             // The helper holds the dialog while it's open.
             gtk_file_dialog_unref(dialog);
             g_cancellable_unref(cancellable);
@@ -124,23 +148,23 @@ fun answers(id: string, modes: i32[], cancel: bool): (Option<string>[][], bool) 
     (got.get(), !early.get())
 }
 
-@test
-fun a_cancelled_choose_shows_nothing_and_is_answered_none_once() {
-    if !has_display() {
+@test(integration)
+fun a_cancelled_choose_shows_nothing_and_is_answered_none_once(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
         skip("no display");
     }
     let none: Option<string>[] = [None];
     assert_eq(
-        answers("org.lugha.test.choosing_cancelled", [0, 1, 2], true),
+        answers("org.lugha.test.choosing_cancelled", [0, 1, 2], true, fs, net),
         ([none, none, none], true),
     );
 }
 
-@test
-fun a_bad_mode_is_answered_none_once_after_the_call() {
-    if !has_display() {
+@test(integration)
+fun a_bad_mode_is_answered_none_once_after_the_call(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
         skip("no display");
     }
     let none: Option<string>[] = [None];
-    assert_eq(answers("org.lugha.test.choosing_bad_mode", [7], false), ([none], true));
+    assert_eq(answers("org.lugha.test.choosing_bad_mode", [7], false, fs, net), ([none], true));
 }

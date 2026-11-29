@@ -1,6 +1,5 @@
 // A widget's root: the window it's in, through any depth of parents, or
 // none while it's in no window. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_application_window_new,
@@ -11,13 +10,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_widgets_root_is_its_window() {
+@test(integration)
+fun a_widgets_root_is_its_window(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.root", fun(a: Application) {
+    run("org.lugha.test.root", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let outer = gtk_box_new(1, 0);
         let inner = gtk_box_new(1, 0);

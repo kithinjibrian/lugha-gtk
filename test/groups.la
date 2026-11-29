@@ -1,6 +1,5 @@
 // Drop-downs in groups: positions count through every group, each position's
 // label and heading read back, and clearing the groups. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_drop_down_new,
@@ -18,13 +17,13 @@ import gtk {
     run,
 };
 
-@test
-fun groups_count_through_and_keep_their_headings() {
+@test(integration)
+fun groups_count_through_and_keep_their_headings(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.groups", fun(a: Application) {
+    run("org.lugha.test.groups", fs, net, fun(a: Application) {
         let fruits = gtk_string_list_new(None);
         gtk_string_list_append(fruits, "Apple");
         gtk_string_list_append(fruits, "Banana");

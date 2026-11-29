@@ -1,6 +1,5 @@
 // An app-wide stylesheet and CSS classes, a header bar as a window's
 // titlebar, and maximizing. Needs a display.
-import std.env;
 import gtk {
     Application,
     g_free,
@@ -36,8 +35,8 @@ import gtk {
     run,
 };
 
-@test
-fun styles_header_bars_and_maximizing() {
+@test(integration)
+fun styles_header_bars_and_maximizing(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -49,7 +48,7 @@ fun styles_header_bars_and_maximizing() {
             ys
         });
     };
-    run("org.lugha.test.look", fun(a: Application) {
+    run("org.lugha.test.look", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let box = gtk_box_new(1, 0);
         let label = gtk_label_new("text");

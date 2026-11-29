@@ -1,6 +1,5 @@
 // Long-text settings on a label, tooltips, and a check button showing a label
 // of its own, each set and read back. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_check_button_get_child,
@@ -25,13 +24,13 @@ import gtk {
     run,
 };
 
-@test
-fun label_settings_tooltips_and_check_button_children_read_back() {
+@test(integration)
+fun label_settings_tooltips_and_check_button_children_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.label", fun(a: Application) {
+    run("org.lugha.test.label", fs, net, fun(a: Application) {
         let label = gtk_label_new("a long line");
         gtk_label_set_wrap(label, 1);
         gtk_label_set_wrap_mode(label, 2);
@@ -47,8 +46,8 @@ fun label_settings_tooltips_and_check_button_children_read_back() {
         let own = gtk_label_new("mine");
         gtk_check_button_set_child(check, Some(own));
         let child = match gtk_check_button_get_child(check) {
-            Some(w) => gtk_label_get_text(w),
-            None => "none",
+            .Some(w) => gtk_label_get_text(w),
+            .None => "none",
         };
         seen.set([
             "wrap {gtk_label_get_wrap(label)} mode {gtk_label_get_wrap_mode(label)}",

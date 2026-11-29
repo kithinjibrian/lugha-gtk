@@ -1,6 +1,5 @@
 // Menu items with attributes, submenus, a nested popover menu, and a
 // gesture claiming its click in the capture phase. Needs a display.
-import std.env;
 import gtk {
     Application,
     g_menu_append_item,
@@ -18,13 +17,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_nested_menu_with_a_hinted_item_and_a_submenu_is_built() {
+@test(integration)
+fun a_nested_menu_with_a_hinted_item_and_a_submenu_is_built(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.menu_items", fun(a: Application) {
+    run("org.lugha.test.menu_items", fs, net, fun(a: Application) {
         let note = fun(s: string) {
             seen.update(fun(xs) {
                 let mut ys = xs;

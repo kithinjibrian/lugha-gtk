@@ -1,6 +1,5 @@
 // A widget reference outlives the widget's removal from its parent, and the
 // last unref finalizes it. Needs a display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -14,8 +13,8 @@ import gtk {
     run,
 };
 
-@test
-fun a_held_widget_lives_until_its_last_unref() {
+@test(integration)
+fun a_held_widget_lives_until_its_last_unref(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -27,18 +26,34 @@ fun a_held_widget_lives_until_its_last_unref() {
             ys
         });
     };
-    run("org.lugha.test.refs", fun(a: Application) {
+    run("org.lugha.test.refs", fs, net, fun(a: Application) {
+        // A GTK handler may capture only Sendable values: it sends on a
+        // channel, and catch_up notes what it sent right after the call.
+        let (said, heard) = Chan<string>.unbounded();
+        let catch_up = fun() {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(m) => note(m),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+        };
         let box = gtk_box_new(1, 0);
         let label = gtk_label_new("held");
         gtk_box_append(box, label);
         on_finalized(label, fun(gone: GtkWidget) {
-            note("finalized");
+            let _ = said.try_send("finalized");
         });
         let held = gtk_widget_ref(label);
         note("same widget: {held == label}");
         gtk_box_remove(box, label);
+        catch_up();
         note("removed");
         gtk_widget_unref(held);
+        catch_up();
         note("unreffed");
         a.quit();
     });

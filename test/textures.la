@@ -2,7 +2,6 @@
 // corrupt bytes refused with an error that's freed, textures shown in a
 // picture and an image, and a texture finalized once nothing holds it. Needs
 // a display.
-import std.env;
 import gtk {
     Application,
     GError,
@@ -745,22 +744,22 @@ fun jpeg(): u8[] = [
 
 /** `bytes` decoded, or what happened. */
 fun decode(bytes: u8[]): (Option<GdkTexture>, string) {
-    let block = g_bytes_new(bytes, bytes.len as u64);
+    let block = g_bytes_new(bytes, bytes.len.truncate<u64>());
     let mut error: Option<GError> = None;
     let texture = gdk_texture_new_from_bytes(block, out error);
     g_bytes_unref(block);
     let said = match error {
-        Some(e) => {
+        .Some(e) => {
             g_error_free(e);
             "error"
         }
-        None => "ok",
+        .None => "ok",
     };
     (texture, said)
 }
 
-@test
-fun bytes_decode_into_textures_shown_and_freed() {
+@test(integration)
+fun bytes_decode_into_textures_shown_and_freed(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -772,15 +771,15 @@ fun bytes_decode_into_textures_shown_and_freed() {
             ys
         });
     };
-    run("org.lugha.test.textures", fun(a: Application) {
+    run("org.lugha.test.textures", fs, net, fun(a: Application) {
         for (name, bytes) of [("png", png()), ("jpeg", jpeg())] {
             let (texture, said) = decode(bytes);
             match texture {
-                Some(t) => {
+                .Some(t) => {
                     note("{name} {said} {gdk_texture_get_width(t)}x{gdk_texture_get_height(t)}");
                     gdk_texture_unref(t);
                 }
-                None => note("{name} {said} none"),
+                .None => note("{name} {said} none"),
             }
         }
         let mut corrupt = png();
@@ -792,12 +791,26 @@ fun bytes_decode_into_textures_shown_and_freed() {
         let (nothing, said_empty) = decode(empty);
         note("empty {said_empty} {nothing.is_none()}");
         // Shown by a picture and an image, which keep their own references.
+        // A GTK handler may capture only Sendable values: it sends on a
+        // channel, and catch_up notes what it sent right after the call.
+        let (said, heard) = Chan<string>.unbounded();
+        let catch_up = fun() {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(m) => note(m),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+        };
         let (shown, _) = decode(png());
-        let Some(t) = shown else {
+        let .Some(t) = shown else {
             panic("expected a texture");
         };
         on_texture_finalized(t, fun(gone: GdkTexture) {
-            note("finalized");
+            let _ = said.try_send("finalized");
         });
         let picture = gtk_picture_new();
         let image = gtk_image_new_from_icon_name("");
@@ -808,8 +821,10 @@ fun bytes_decode_into_textures_shown_and_freed() {
             "picture shows it: {gtk_picture_get_paintable(picture) == Some(t)} image: {gtk_image_get_paintable(image) == Some(t)}",
         );
         gtk_picture_set_paintable(picture, None);
+        catch_up();
         note("picture let go");
         gtk_image_set_from_paintable(image, None);
+        catch_up();
         note("image let go");
         a.quit();
     });

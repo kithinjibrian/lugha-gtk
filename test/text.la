@@ -1,6 +1,5 @@
 // Pango attributes on a label, and CSS classes and sensitivity on a widget,
 // read back. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_label_get_attributes,
@@ -20,13 +19,13 @@ import gtk {
     run,
 };
 
-@test
-fun label_attributes_and_css_classes_read_back() {
+@test(integration)
+fun label_attributes_and_css_classes_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.text", fun(a: Application) {
+    run("org.lugha.test.text", fs, net, fun(a: Application) {
         let label = gtk_label_new("x");
         let list = pango_attr_list_new();
         pango_attr_list_insert(list, pango_attr_weight_new(700));
@@ -34,8 +33,8 @@ fun label_attributes_and_css_classes_read_back() {
         gtk_label_set_attributes(label, Some(list));
         pango_attr_list_unref(list);
         let set = match gtk_label_get_attributes(label) {
-            Some(l) => pango_attr_list_to_string(l),
-            None => "none",
+            .Some(l) => pango_attr_list_to_string(l),
+            .None => "none",
         };
         gtk_label_set_attributes(label, None);
         let cleared = if gtk_label_get_attributes(label).is_none() { "cleared" } else { "kept" };

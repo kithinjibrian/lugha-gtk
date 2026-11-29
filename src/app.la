@@ -1,38 +1,284 @@
-/** Running a GTK application. */
+/**
+ * Running a GTK application, from a loop in Lugha (PRP-002).
+ *
+ * On Lugha v18 a GTK handler is a `direct` callback whose captures must be
+ * `Sendable`: it can't touch a widget or a `Ref`. So handlers post messages
+ * to an `Inbox`, and `run`'s loop, on the main thread in a pinned scope,
+ * hands each to the code that owns the widgets, which may capture anything.
+ */
 
+import std.task;
 import raw;
 
-/** A running GTK application, handed to `run`'s `on_activate`. */
+/**
+ * Where GTK handlers and other tasks post messages for the loop. It is
+ * `Sendable`, so a handler or a task on another worker may capture it.
+ */
+public struct Inbox<M: Sendable> {
+    tx: Sender<M>,
+}
+
+/** The receiving end of an inbox made before `run`, for `Application.receive`. */
+public struct Letters<M: Sendable> {
+    rx: Receiver<M>,
+}
+
+impl<M: Sendable> Inbox<M> {
+    /**
+     * An inbox and its receiving end, made outside `run`: tasks on other
+     * workers, started in a scope around `run`, get the inbox, and `setup`
+     * hands the letters to `Application.receive`.
+     */
+    public fun new(): (Inbox<M>, Letters<M>) {
+        let (tx, rx) = Chan<M>.unbounded();
+        (Inbox { tx: tx }, Letters { rx: rx })
+    }
+
+    /** Posts `m`: never waits, and wakes the loop, which hands it on in order. */
+    public fun send(self, m: M) {
+        let _ = self.tx.try_send(m);
+        raw.lgtk_loop_wake();
+    }
+
+    /** `msg` addressed to this inbox, for a callback to post: see `Posting`. */
+    public fun letter(self, msg: M): Posting = Letter { inbox: self, msg: msg };
+}
+
+/**
+ * A message addressed to an inbox, posted each time `post` is called. It is
+ * `Sendable` whatever the message's type, so a callback in a generic
+ * function can capture it: lughac 0.18.24 refuses any closure passed as a
+ * `direct` callback inside a generic function (lugha's BUGS.md), so such a
+ * function builds its callback in a plain one that captures a `Posting`.
+ */
+public interface Posting: Sendable {
+    fun post(self);
+}
+
+struct Letter<M: Sendable> {
+    inbox: Inbox<M>,
+    msg: M,
+}
+
+impl<M: Sendable> Posting for Letter<M> {
+    fun post(self) {
+        self.inbox.send(self.msg);
+    }
+}
+
+/** What the application itself posts to its loop. */
+enum Started {
+    Activated,
+    Opened(string[]),
+}
+
+/** An inbox's drain: hands on what is waiting; true if there was any. */
+struct Drain {
+    run: fun(): bool,
+}
+
+/**
+ * A running GTK application, handed to `run`'s `setup`. It lives in the
+ * loop's task and never leaves it.
+ */
 public struct Application {
     ptr: raw.GtkApplication,
+    drains: Ref<Drain[]>,
+    quitting: Ref<bool>,
+    held: Ref<i32>,
 }
 
 impl Application {
     /** The `GtkApplication *`, for `gtk.raw`. */
     public fun handle(self): raw.GtkApplication = self.ptr;
 
-    /** Ends the application once the current event is handled. */
+    /** Ends the application once the messages already posted are handled. */
     public fun quit(self) {
-        raw.g_application_quit(self.ptr);
+        self.quitting.set(true);
+        raw.lgtk_loop_wake();
+    }
+
+    /** Keeps the application running with no window open, until a matching `release`. */
+    public fun hold(self) {
+        self.held.update(fun(n) = n + 1);
+        raw.g_application_hold(self.ptr);
+    }
+
+    /** Lets go of a `hold`. */
+    public fun release(self) {
+        self.held.update(fun(n) = n - 1);
+        raw.g_application_release(self.ptr);
+        raw.lgtk_loop_wake();
+    }
+
+    /**
+     * A new inbox whose messages the loop hands to `handle`, in the order
+     * they were posted, after GTK's call that posted them has returned.
+     * `handle` runs in the loop's task, so it may change widgets and `Ref`s.
+     */
+    public fun inbox<M: Sendable>(self, handle: fun(M)): Inbox<M> {
+        let (inbox, letters) = Inbox<M>.new();
+        self.receive(letters, handle);
+        inbox
+    }
+
+    /** Hands what is posted to the inbox of `letters` (made by `Inbox.new`) to `handle`, as `inbox` does. */
+    public fun receive<M: Sendable>(self, letters: Letters<M>, handle: fun(M)) {
+        let rx = letters.rx;
+        self.drains.update(fun(ds) {
+            let mut more = ds;
+            more.push(Drain { run: fun(): bool {
+                let mut any = false;
+                let mut waiting = true;
+                while waiting {
+                    match rx.try_recv() {
+                        .Ready(m) => {
+                            any = true;
+                            handle(m);
+                        }
+                        .Empty | .Closed => {
+                            waiting = false;
+                        }
+                    }
+                }
+                any
+            } });
+            more
+        });
+    }
+
+    /** Hands on everything posted, again while handling posts more. */
+    fun drain(self) {
+        let mut busy = true;
+        while busy {
+            busy = false;
+            for d of self.drains.get() {
+                if d.run() {
+                    busy = true;
+                }
+            }
+        }
     }
 }
 
 /**
  * Starts the GTK application `id` (reverse-DNS, such as `"org.lugha.counter"`)
- * and runs until its last window closes. `on_activate` builds the first window.
- * @returns GTK's exit status, for `main` to return.
+ * and runs it until it is quit, or has no window and no `hold` left.
+ * `setup` builds the first window, once activated. `fs` and `net` are taken
+ * so that `main` holds them: GTK reads files (fonts, icons) and talks over
+ * sockets (Wayland, D-Bus), which lockdown refuses otherwise.
+ * @returns the exit status, for `main` to return: 0, or 1 if the application
+ * couldn't register.
  */
-public fun run(id: string, on_activate: fun(Application)): i32 {
-    let handle = raw.gtk_application_new(id, 0);
-    raw.connect_app(
-        handle,
-        "activate",
-        fun(a: raw.GtkApplication) {
-            on_activate(Application { ptr: a });
-        },
-        0,
-    );
-    let status = raw.g_application_run(handle, 0, None);
-    raw.g_object_unref(handle);
-    status
+public fun run(id: string, fs: Fs, net: Net, setup: fun(Application)): i32 = start(
+    id,
+    0,
+    [],
+    setup,
+    fun(a: Application, files: string[]) {},
+);
+
+/**
+ * As `run`, for an application that opens files or addresses
+ * (G_APPLICATION_HANDLES_OPEN): `files` are what this launch was asked to
+ * open (the program's arguments after its name). `setup` runs once, on the
+ * first activation or opening; `open` gets each opening's items: a local
+ * file's absolute path, anything else's URI as GIO normalises it. A launch
+ * while another instance runs hands its activation or files to that one and
+ * returns 0 at once.
+ */
+public fun run_opening(
+    id: string,
+    files: string[],
+    fs: Fs,
+    net: Net,
+    setup: fun(Application),
+    open: fun(Application, string[]),
+): i32 = start(id, 4, files, setup, open);
+
+fun start(
+    id: string,
+    flags: i32,
+    files: string[],
+    setup: fun(Application),
+    open: fun(Application, string[]),
+): i32 {
+    let r = scope ui pinned {
+        let handle = raw.gtk_application_new(id, flags);
+        let app = Application {
+            ptr: handle,
+            drains: Ref.new(no_drains()),
+            quitting: Ref.new(false),
+            held: Ref.new(0),
+        };
+        let set_up = Ref.new(false);
+        let started = app.inbox(fun(s: Started) {
+            if !set_up.get() {
+                set_up.set(true);
+                setup(app);
+            }
+            match s {
+                .Activated => {}
+                .Opened(items) => open(app, items),
+            }
+        });
+        raw.connect_app(
+            handle,
+            "activate",
+            fun(a: raw.GtkApplication) {
+                started.send(Started.Activated);
+            },
+            0,
+        );
+        raw.lgtk_application_on_open(handle, fun(a: raw.GtkApplication) {
+            let mut items: string[] = [];
+            let mut i: i32 = 0;
+            while i < raw.lgtk_application_opened_count(a) {
+                items.push(raw.lgtk_application_opened(a, i));
+                i = i + 1;
+            }
+            started.send(Started.Opened(items));
+        });
+        let argv = raw.lgtk_argv_new(files.len.truncate<i32>());
+        let mut i = 0;
+        while i < files.len {
+            raw.lgtk_argv_set(argv, i.truncate<i32>(), files[i]);
+            i = i + 1;
+        }
+        let how = raw.lgtk_loop_start(handle, Some(argv), files.len.truncate<i32>());
+        raw.g_strfreev(argv);
+        let status: i32 = if how == 0 {
+            let mut running = true;
+            while running {
+                app.drain();
+                running = !app.quitting.get() && (!set_up.get() || raw.lgtk_application_window_count(
+                    handle,
+                ) > 0 || app.held.get() > 0);
+                if running {
+                    // A pause: a callback that panicked has failed this
+                    // scope, and its cancellation lands here; other tasks
+                    // pinned to this thread get a turn.
+                    task.yield_now();
+                    raw.lgtk_loop_iterate();
+                }
+            }
+            raw.lgtk_loop_finish(handle);
+            app.drain();
+            0
+        } else if how == 1 {
+            0
+        } else {
+            1
+        };
+        let none: Drain[] = [];
+        app.drains.set(none);
+        raw.g_object_unref(handle);
+        status
+    };
+    match r {
+        .Ok(status) => status,
+        .Err(f) => panic("the GTK application failed: {f.debug()}"),
+    }
 }
+
+fun no_drains(): Drain[] = [];

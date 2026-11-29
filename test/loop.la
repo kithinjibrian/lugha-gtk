@@ -1,0 +1,162 @@
+// The loop `run` drives from Lugha (PRP-002): activation runs setup once,
+// from the loop; what GTK handlers, GTK timers and tasks on other workers
+// post to an inbox is handed on in order; quit, or no window and no hold,
+// ends it. Needs a display: `lughac test --integration`.
+import std.task;
+import gtk {
+    Application,
+    Inbox,
+    emit_widget,
+    g_get_monotonic_time,
+    g_timeout_add_full,
+    gtk_application_window_new,
+    gtk_button_new_with_label,
+    gtk_window_set_child,
+    run,
+};
+
+fun has_display(env: Env): bool = env.get("DISPLAY").is_some() || env.get(
+    "WAYLAND_DISPLAY",
+).is_some();
+
+enum Msg {
+    Clicked(string),
+    Tick(i64),
+    FromTask(i64),
+}
+
+@test(integration)
+fun setup_runs_once_and_messages_arrive_in_order(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
+        skip("no display");
+    }
+    let seen: Ref<string[]> = Ref.new([]);
+    let note = fun(s: string) {
+        seen.update(fun(xs) {
+            let mut ys = xs;
+            ys.push(s);
+            ys
+        });
+    };
+    let status = run("org.lugha.test.loop", fs, net, fun(a: Application) {
+        note("setup");
+        let window = gtk_application_window_new(a.handle());
+        let button = gtk_button_new_with_label("press");
+        gtk_window_set_child(window, button);
+        let ticks = Ref.new(0);
+        let inbox: Inbox<Msg> = a.inbox(fun(m: Msg) {
+            match m {
+                .Clicked(label) => note("clicked {label}"),
+                .Tick(n) => {
+                    ticks.update(fun(t) = t + 1);
+                    note("tick {n}");
+                    if ticks.get() == 2 {
+                        a.quit();
+                    }
+                }
+                .FromTask(n) => note("from task {n}"),
+            }
+        });
+        let label = "press";
+        // A GTK handler may capture only Sendable values: the inbox, a string.
+        gtk_widget_on(button, inbox, label);
+        // Emitted now: the handler posts, and the loop hands it on after setup.
+        emit_widget(button, "clicked");
+        note("emitted");
+        g_timeout_add_full(0, 20, fun(): i32 {
+            inbox.send(Msg.Tick(1));
+            inbox.send(Msg.Tick(2));
+            0
+        });
+    });
+    assert_eq(status, 0);
+    assert_eq(seen.get(), ["setup", "emitted", "clicked press", "tick 1", "tick 2"]);
+}
+
+/** Connects `clicked` to post the label: a plain function, so the callback may capture. */
+fun gtk_widget_on(button: gtk.GtkWidget, inbox: Inbox<Msg>, label: string) {
+    gtk.connect_widget(
+        button,
+        "clicked",
+        fun(b: gtk.GtkWidget) {
+            inbox.send(Msg.Clicked(label));
+        },
+        0,
+    );
+}
+
+/** On another worker: waits, then posts the time it posted, in microseconds. */
+fun later(inbox: Inbox<Msg>) {
+    task.sleep(50);
+    inbox.send(Msg.FromTask(g_get_monotonic_time()));
+}
+
+@test(integration)
+fun a_task_on_another_worker_wakes_the_loop(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
+        skip("no display");
+    }
+    let delay: Ref<i64> = Ref.new(-1);
+    // Made before `run`: the task is started in a scope around it.
+    let (inbox, letters) = Inbox<Msg>.new();
+    let r = scope s {
+        s.spawn(later(inbox));
+        run("org.lugha.test.loop_wake", fs, net, fun(a: Application) {
+            // No window: a hold keeps it running.
+            a.hold();
+            a.receive(letters, fun(m: Msg) {
+                match m {
+                    .FromTask(at) => {
+                        delay.set(g_get_monotonic_time() - at);
+                        a.release();
+                    }
+                    _ => {}
+                }
+            });
+        })
+    };
+    match r {
+        .Ok(status) => assert_eq(status, 0),
+        .Err(f) => panic("the scope failed: {f.debug()}"),
+    }
+    // Woken with no GTK event: handled well within 100 ms of being posted.
+    assert(delay.get() >= 0 && delay.get() < 100_000);
+}
+
+@test(integration)
+fun no_window_and_no_hold_ends_it(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
+        skip("no display");
+    }
+    let calls = Ref.new(0);
+    let status = run("org.lugha.test.loop_empty", fs, net, fun(a: Application) {
+        calls.update(fun(n) = n + 1);
+    });
+    assert_eq(status, 0);
+    assert_eq(calls.get(), 1);
+}
+
+@test(integration)
+fun closing_the_last_window_ends_it(env: Env, fs: Fs, net: Net) {
+    if !has_display(env) {
+        skip("no display");
+    }
+    let seen: Ref<string[]> = Ref.new([]);
+    let status = run("org.lugha.test.loop_close", fs, net, fun(a: Application) {
+        let window = gtk_application_window_new(a.handle());
+        let closing = a.inbox(fun(n: i64) {
+            seen.update(fun(xs) {
+                let mut ys = xs;
+                ys.push("closing {n}");
+                ys
+            });
+            gtk.gtk_window_destroy(window);
+        });
+        g_timeout_add_full(0, 20, fun(): i32 {
+            closing.send(1);
+            0
+        });
+    });
+    assert_eq(status, 0);
+    assert_eq(seen.get(), ["closing 1"]);
+}

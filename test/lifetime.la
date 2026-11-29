@@ -1,6 +1,5 @@
 // Widget lifetime and the text cursor: a label removed from its box is
 // finalized; an entry's cursor reads back where it was put. Needs a display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -16,8 +15,8 @@ import gtk {
     run,
 };
 
-@test
-fun a_removed_widget_is_finalized_and_the_cursor_reads_back() {
+@test(integration)
+fun a_removed_widget_is_finalized_and_the_cursor_reads_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -29,15 +28,30 @@ fun a_removed_widget_is_finalized_and_the_cursor_reads_back() {
             ys
         });
     };
-    run("org.lugha.test.lifetime", fun(a: Application) {
+    run("org.lugha.test.lifetime", fs, net, fun(a: Application) {
+        // A GTK handler may capture only Sendable values: it sends on a
+        // channel, and catch_up notes what it sent right after the call.
+        let (said, heard) = Chan<string>.unbounded();
+        let catch_up = fun() {
+            let mut more = true;
+            while more {
+                match heard.try_recv() {
+                    .Ready(m) => note(m),
+                    .Empty | .Closed => {
+                        more = false;
+                    }
+                }
+            }
+        };
         let box = gtk_box_new(1, 0);
         let label = gtk_label_new("bye");
         gtk_box_append(box, label);
         on_finalized(label, fun(gone: GtkWidget) {
-            note("finalized");
+            let _ = said.try_send("finalized");
         });
         note("removing");
         gtk_box_remove(box, label);
+        catch_up();
         note("removed");
         let entry = gtk_entry_new();
         gtk_editable_set_text(entry, "Ada");

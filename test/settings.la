@@ -1,6 +1,5 @@
 // The colour scheme GTK's widgets and `prefers-color-scheme` follow: set to
 // dark or light, read back, and reset to the system's own. Needs a display.
-import std.env;
 import gtk {
     Application,
     lgtk_color_scheme,
@@ -15,13 +14,13 @@ import gtk {
     run,
 };
 
-@test
-fun the_color_scheme_is_set_and_read_back() {
+@test(integration)
+fun the_color_scheme_is_set_and_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.settings", fun(a: Application) {
+    run("org.lugha.test.settings", fs, net, fun(a: Application) {
         let note = fun(n: i32) {
             seen.update(fun(xs) {
                 let mut ys = xs;
@@ -42,13 +41,13 @@ fun the_color_scheme_is_set_and_read_back() {
     assert_eq(seen.get(), [2, 3, 0]);
 }
 
-@test
-fun a_provider_for_the_scheme_follows_it() {
+@test(integration)
+fun a_provider_for_the_scheme_follows_it(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.provider_scheme", fun(a: Application) {
+    run("org.lugha.test.provider_scheme", fs, net, fun(a: Application) {
         let note = fun(n: i32) {
             seen.update(fun(xs) {
                 let mut ys = xs;
@@ -69,13 +68,13 @@ fun a_provider_for_the_scheme_follows_it() {
     assert_eq(seen.get(), [2, 3, 0]);
 }
 
-@test
-fun reduced_motion_is_set_read_back_and_followed() {
+@test(integration)
+fun reduced_motion_is_set_read_back_and_followed(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.reduced_motion", fun(a: Application) {
+    run("org.lugha.test.reduced_motion", fs, net, fun(a: Application) {
         let note = fun(n: i32) {
             seen.update(fun(xs) {
                 let mut ys = xs;

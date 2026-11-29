@@ -1,14 +1,16 @@
-// Greets whatever name is typed: text going to GTK and coming back.
+// Greets whatever name is typed: text going to GTK and coming back. The
+// entry posts its text to an inbox; the loop updates the greeting.
 import gtk { Application, Box, Entry, Label, Window, run };
 
-fun main(): i32 {
-    run("org.lugha.greeter", fun(a: Application) {
+fun main(fs: Fs, net: Net): i32 {
+    run("org.lugha.greeter", fs, net, fun(a: Application) {
         let window = Window.new(a, "Greeter", 360, 140);
         let entry = Entry.new();
         let greeting = Label.new("Type your name");
-        entry.on_change(fun(name: string) {
+        let names = a.inbox(fun(name: string) {
             greeting.set_text(if name.len == 0 { "Type your name" } else { "Hello, {name}!" });
         });
+        entry.on_change(names);
         let content = Box.column([entry, greeting]);
         content.margin(24);
         window.set_child(content);

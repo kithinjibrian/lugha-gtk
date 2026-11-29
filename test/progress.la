@@ -1,5 +1,4 @@
 // A progress bar's fraction, set and read back. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_progress_bar_get_fraction,
@@ -8,13 +7,13 @@ import gtk {
     run,
 };
 
-@test
-fun a_progress_bars_fraction_reads_back() {
+@test(integration)
+fun a_progress_bars_fraction_reads_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<f64[]> = Ref.new([]);
-    run("org.lugha.test.progress", fun(a: Application) {
+    run("org.lugha.test.progress", fs, net, fun(a: Application) {
         let bar = gtk_progress_bar_new();
         gtk_progress_bar_set_fraction(bar, 0.25);
         let f = gtk_progress_bar_get_fraction(bar);

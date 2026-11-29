@@ -2,7 +2,6 @@
 // their GtkFlowBoxChild wrappers, removed by the widget inside, and its
 // settings (homogeneous, spacing, children per line, selection) set and read
 // back; a wrapper made not focusable; a widget's parent. Needs a display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -34,12 +33,12 @@ fun order(box: GtkWidget): string {
     let mut out: string[] = [];
     let mut i = 0;
     while i < 10 {
-        match gtk_flow_box_get_child_at_index(box, i as i32) {
-            Some(child) => match gtk_flow_box_child_get_child(child) {
-                Some(label) => out.push(gtk_label_get_text(label)),
-                None => out.push("?"),
+        match gtk_flow_box_get_child_at_index(box, i.truncate<i32>()) {
+            .Some(child) => match gtk_flow_box_child_get_child(child) {
+                .Some(label) => out.push(gtk_label_get_text(label)),
+                .None => out.push("?"),
             },
-            None => {
+            .None => {
                 i = 10;
             }
         }
@@ -48,8 +47,8 @@ fun order(box: GtkWidget): string {
     out.join(" ")
 }
 
-@test
-fun flow_boxes_insert_remove_and_read_back() {
+@test(integration)
+fun flow_boxes_insert_remove_and_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -61,7 +60,7 @@ fun flow_boxes_insert_remove_and_read_back() {
             ys
         });
     };
-    run("org.lugha.test.flowbox", fun(a: Application) {
+    run("org.lugha.test.flowbox", fs, net, fun(a: Application) {
         let box = gtk_flow_box_new();
         let a_label = gtk_label_new("a");
         let c_label = gtk_label_new("c");
@@ -73,12 +72,12 @@ fun flow_boxes_insert_remove_and_read_back() {
         let wrapper = gtk_widget_get_parent(a_label);
         note("wrapped: {wrapper == gtk_flow_box_get_child_at_index(box, 0)}");
         match wrapper {
-            Some(w) => {
+            .Some(w) => {
                 note("wrapper focusable {gtk_widget_get_focusable(w)}");
                 gtk_widget_set_focusable(w, 0);
                 note("wrapper focusable {gtk_widget_get_focusable(w)}");
             }
-            None => note("no wrapper"),
+            .None => note("no wrapper"),
         }
         gtk_flow_box_remove(box, c_label);
         note(order(box));

@@ -1,7 +1,6 @@
 // Scrolling a widget into view: the helper finds the viewport around a
 // scrolled window's child, and says so when there's none. Where it scrolls
 // needs a window on screen: by hand. Needs a display.
-import std.env;
 import gtk {
     Application,
     gtk_box_append,
@@ -13,13 +12,13 @@ import gtk {
     run,
 };
 
-@test
-fun the_viewport_around_a_widget_is_found() {
+@test(integration)
+fun the_viewport_around_a_widget_is_found(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<i32[]> = Ref.new([]);
-    run("org.lugha.test.scroll_to", fun(a: Application) {
+    run("org.lugha.test.scroll_to", fs, net, fun(a: Application) {
         let scrolled = gtk_scrolled_window_new();
         let list = gtk_box_new(1, 0);
         let row = gtk_label_new("row");

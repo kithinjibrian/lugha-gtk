@@ -1,7 +1,6 @@
 // An overlay: a main child and overlay widgets on top, added in order, read
 // back as the overlay's children (the main child first), placed by their own
 // alignment, and removed. Needs a display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -26,11 +25,11 @@ fun order(overlay: GtkWidget): string {
     let mut guard = 0;
     while guard < 10 {
         match next {
-            Some(w) => {
+            .Some(w) => {
                 out.push(gtk_label_get_text(w));
                 next = gtk_widget_get_next_sibling(w);
             }
-            None => {
+            .None => {
                 guard = 10;
             }
         }
@@ -39,8 +38,8 @@ fun order(overlay: GtkWidget): string {
     out.join(" ")
 }
 
-@test
-fun overlays_stack_on_their_child_and_read_back() {
+@test(integration)
+fun overlays_stack_on_their_child_and_read_back(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -52,7 +51,7 @@ fun overlays_stack_on_their_child_and_read_back() {
             ys
         });
     };
-    run("org.lugha.test.overlay", fun(a: Application) {
+    run("org.lugha.test.overlay", fs, net, fun(a: Application) {
         let overlay = gtk_overlay_new();
         let base = gtk_label_new("base");
         let panel = gtk_label_new("panel");

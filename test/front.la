@@ -11,12 +11,13 @@
 // on_front unchanged; closing it notifies nothing more; hiding the window,
 // active 0 and front 0, on_front [1, 0] (GDK keeps FOCUSED on a hidden
 // window's surface, so being shown is part of being in front).
-import std.env;
 import gtk {
     Application,
     GParamSpec,
     GtkWidget,
+    Inbox,
     connect_notify,
+    g_source_remove,
     g_timeout_add_full,
     gtk_application_window_new,
     gtk_box_new,
@@ -36,26 +37,44 @@ import gtk {
     run,
 };
 
-@test
-fun a_window_never_shown_is_not_in_front() {
+/** What GTK's callbacks post to the loop. */
+enum Ev {
+    Front(i32),
+    Active,
+    Tick,
+}
+
+/** Posts `Tick` every 100 ms until removed; the timer's id. */
+fun ticking(events: Inbox<Ev>): u32 = g_timeout_add_full(0, 100, fun(): i32 {
+    events.send(Ev.Tick);
+    1
+});
+
+@test(integration)
+fun a_window_never_shown_is_not_in_front(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.front_unshown", fun(a: Application) {
+    run("org.lugha.test.front_unshown", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
-        let fired = Ref.new(0);
+        // Sent during a call if on_front fired then: it mustn't.
+        let (said, heard) = Chan<i32>.unbounded();
         lgtk_window_on_front(window, fun(w: GtkWidget, front: i32) {
-            fired.update(fun(n) = n + 1);
+            let _ = said.try_send(front);
         });
-        seen.set(["front {lgtk_window_is_front(window)}, fired {fired.get()}"]);
+        let fired = match heard.try_recv() {
+            .Ready(_) => 1,
+            _ => 0,
+        };
+        seen.set(["front {lgtk_window_is_front(window)}, fired {fired}"]);
         a.quit();
     });
     assert_eq(seen.get(), ["front 0, fired 0"]);
 }
 
-@test
-fun a_popover_leaves_its_window_in_front() {
+@test(integration)
+fun a_popover_leaves_its_window_in_front(console: Console, env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -66,7 +85,7 @@ fun a_popover_leaves_its_window_in_front() {
     let steps: Ref<string[]> = Ref.new([]);
     let became_front = Ref.new(false);
     let during_popover = Ref.new(-1);
-    run("org.lugha.test.front", fun(a: Application) {
+    run("org.lugha.test.front", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         gtk_window_set_default_size(window, 300, 200);
         let box = gtk_box_new(1, 0);
@@ -74,60 +93,75 @@ fun a_popover_leaves_its_window_in_front() {
         let popover = gtk_popover_new();
         gtk_popover_set_child(popover, Some(gtk_label_new("a popover")));
         gtk_widget_set_parent(popover, box);
-        lgtk_window_on_front(window, fun(w: GtkWidget, front: i32) {
-            fronts.update(fun(xs) {
-                let mut ys = xs;
-                ys.push(front);
-                ys
-            });
-        });
-        connect_notify(
-            window,
-            "notify::is-active",
-            fun(w: GtkWidget, p: Option<GParamSpec>) {
-                actives.update(fun(n) = n + 1);
-            },
-            0,
-        );
         let step = fun(name: string) {
-            let line = "{name}: active {gtk_window_is_active(window)}, front {lgtk_window_is_front(window)}, on_front so far {fronts.get()}, is-active notifies {actives.get()}";
-            println(line);
+            let line = "{name}: active {gtk_window_is_active(window)}, front {lgtk_window_is_front(window)}, on_front so far {fronts.get().debug()}, is-active notifies {actives.get()}";
+            console.println(line);
             steps.update(fun(xs) {
                 let mut ys = xs;
                 ys.push(line);
                 ys
             });
         };
-        gtk_window_present(window);
-        // Waits up to 3 s for the compositor to make the window active.
-        let waited = Ref.new(0);
-        g_timeout_add_full(0, 100, fun() {
-            waited.update(fun(n) = n + 1);
-            if gtk_window_is_active(window) == 0 && waited.get() < 30 {
-                return 1;
-            }
-            step("shown");
-            became_front.set(lgtk_window_is_front(window) == 1);
-            let before = fronts.get().len;
-            gtk_popover_popup(popover);
-            g_timeout_add_full(0, 500, fun() {
-                step("popover open");
-                gtk_popover_popdown(popover);
-                g_timeout_add_full(0, 500, fun() {
-                    step("popover closed");
-                    during_popover.set(fronts.get().len - before);
-                    gtk_widget_set_visible(window, 0);
-                    g_timeout_add_full(0, 300, fun() {
+        // The steps, a tick (100 ms) apart: wait up to 3 s for the compositor
+        // to make the window active, then open the popover, close it, hide.
+        let phase = Ref.new(0);
+        let ticks = Ref.new(0);
+        let before = Ref.new(0);
+        let timer: Ref<u32> = Ref.new(0);
+        let (events, letters) = Inbox<Ev>.new();
+        a.receive(letters, fun(e: Ev) {
+            match e {
+                .Front(front) => fronts.update(fun(xs) {
+                    let mut ys = xs;
+                    ys.push(front);
+                    ys
+                }),
+                .Active => actives.update(fun(n) = n + 1),
+                .Tick => {
+                    ticks.update(fun(n) = n + 1);
+                    let p = phase.get();
+                    if p == 0 && (gtk_window_is_active(window) == 1 || ticks.get() >= 30) {
+                        step("shown");
+                        became_front.set(lgtk_window_is_front(window) == 1);
+                        before.set(fronts.get().len);
+                        gtk_popover_popup(popover);
+                        phase.set(1);
+                        ticks.set(0);
+                    } else if p == 1 && ticks.get() >= 5 {
+                        step("popover open");
+                        gtk_popover_popdown(popover);
+                        phase.set(2);
+                        ticks.set(0);
+                    } else if p == 2 && ticks.get() >= 5 {
+                        step("popover closed");
+                        during_popover.set(fronts.get().len - before.get());
+                        gtk_widget_set_visible(window, 0);
+                        // Hidden, the window no longer keeps the application running.
+                        a.hold();
+                        phase.set(3);
+                        ticks.set(0);
+                    } else if p == 3 && ticks.get() >= 3 {
                         step("hidden");
+                        g_source_remove(timer.get());
+                        a.release();
                         a.quit();
-                        0
-                    });
-                    0
-                });
-                0
-            });
-            0
+                    }
+                }
+            }
         });
+        lgtk_window_on_front(window, fun(w: GtkWidget, front: i32) {
+            events.send(Ev.Front(front));
+        });
+        connect_notify(
+            window,
+            "notify::is-active",
+            fun(w: GtkWidget, p: Option<GParamSpec>) {
+                events.send(Ev.Active);
+            },
+            0,
+        );
+        gtk_window_present(window);
+        timer.set(ticking(events));
     });
     let lines = steps.get();
     assert_eq(lines.len, 4);
@@ -140,7 +174,7 @@ fun a_popover_leaves_its_window_in_front() {
         assert(lines[3].contains("front 0"));
         assert_eq(fronts.get(), [1, 0]);
     } else {
-        println(
+        console.println(
             "the compositor didn't make the test window active; checked only that the two agree",
         );
         assert(lines[0].contains("active 0, front 0"));

@@ -1,6 +1,5 @@
 // Inserting and reordering a box's children, read back in the order GTK
 // shows them. Needs a display.
-import std.env;
 import gtk { Application, run };
 import gtk.raw;
 
@@ -16,13 +15,13 @@ fun labels(box: raw.GtkWidget): string[] {
     out
 }
 
-@test
-fun children_insert_and_reorder_in_place() {
+@test(integration)
+fun children_insert_and_reorder_in_place(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[][]> = Ref.new([]);
-    run("org.lugha.test.order", fun(a: Application) {
+    run("org.lugha.test.order", fs, net, fun(a: Application) {
         let box = raw.gtk_box_new(1, 0);
         let x = raw.gtk_label_new("a");
         let y = raw.gtk_label_new("b");

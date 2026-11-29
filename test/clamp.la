@@ -5,7 +5,6 @@
 // child is. Measured for a size the other way, it never measures its child
 // for less than the child needs that way, even past its own maximum. Needs a
 // display.
-import std.env;
 import gtk {
     Application,
     GtkWidget,
@@ -72,8 +71,8 @@ fun measured_for(w: GtkWidget, orientation: i32, for_size: i32): (i32, i32) {
     (minimum, natural)
 }
 
-@test
-fun a_clamp_measures_its_child_for_no_less_than_its_minimum() {
+@test(integration)
+fun a_clamp_measures_its_child_for_no_less_than_its_minimum(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -85,7 +84,7 @@ fun a_clamp_measures_its_child_for_no_less_than_its_minimum() {
             ys
         });
     };
-    run("org.lugha.test.clamp_child_minimum", fun(a: Application) {
+    run("org.lugha.test.clamp_child_minimum", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let holder = gtk_box_new(1, 0);
         gtk_window_set_child(window, holder);
@@ -106,17 +105,21 @@ fun a_clamp_measures_its_child_for_no_less_than_its_minimum() {
         gtk_box_append(holder, clamp);
         lgtk_clamp_set_limits(clamp, -1, -1, -1, 30);
         // Width for a height above the maximum: the child is measured for its own 40.
-        note("width for height 100 {measured_for(clamp, 0, 100)}, height {measured(clamp, 1)}");
+        note(
+            "width for height 100 {measured_for(clamp, 0, 100).debug()}, height {measured(clamp, 1).debug()}",
+        );
         // Height for a width above a maximum below the child's 50.
         lgtk_clamp_set_limits(clamp, -1, 30, -1, -1);
-        note("height for width 100 {measured_for(clamp, 1, 100)}, width {measured(clamp, 0)}");
+        note(
+            "height for width 100 {measured_for(clamp, 1, 100).debug()}, width {measured(clamp, 0).debug()}",
+        );
         // A button, whose padding and border make it bigger than any CSS
         // minimum, around a wrapping label.
         let button = gtk_button_new_with_label("a button");
         gtk_button_set_child(button, Some(gtk_label_new("a button")));
         match gtk_button_get_child(button) {
-            Some(l) => gtk_label_set_wrap(l, 1),
-            None => {}
+            .Some(l) => gtk_label_set_wrap(l, 1),
+            .None => {}
         }
         lgtk_clamp_set_child(clamp, Some(button));
         let (bw, _) = measured(button, 0);
@@ -136,8 +139,8 @@ fun a_clamp_measures_its_child_for_no_less_than_its_minimum() {
     ]);
 }
 
-@test
-fun a_clamp_keeps_its_childs_size_within_its_limits() {
+@test(integration)
+fun a_clamp_keeps_its_childs_size_within_its_limits(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -149,7 +152,7 @@ fun a_clamp_keeps_its_childs_size_within_its_limits() {
             ys
         });
     };
-    run("org.lugha.test.clamp", fun(a: Application) {
+    run("org.lugha.test.clamp", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let holder = gtk_box_new(1, 0);
         gtk_window_set_child(window, holder);
@@ -160,14 +163,14 @@ fun a_clamp_keeps_its_childs_size_within_its_limits() {
         lgtk_clamp_set_child(clamp, Some(child));
         gtk_box_append(holder, clamp);
         note("child kept {lgtk_clamp_get_child(clamp) == Some(child)}");
-        note("no limits {measured(clamp, 0)} {measured(clamp, 1)}");
+        note("no limits {measured(clamp, 0).debug()} {measured(clamp, 1).debug()}");
         lgtk_clamp_set_limits(clamp, 80, -1, -1, -1);
-        note("min 80 {measured(clamp, 0)}");
+        note("min 80 {measured(clamp, 0).debug()}");
         lgtk_clamp_set_limits(clamp, 100, 100, 30, 30);
-        note("exactly 100 x 30 {measured(clamp, 0)} {measured(clamp, 1)}");
+        note("exactly 100 x 30 {measured(clamp, 0).debug()} {measured(clamp, 1).debug()}");
         // A maximum below the child's minimum gives the child's minimum.
         lgtk_clamp_set_limits(clamp, -1, 30, -1, -1);
-        note("max 30 {measured(clamp, 0)}");
+        note("max 30 {measured(clamp, 0).debug()}");
         // A wrapping label: small minimum, large natural; a maximum caps the natural.
         let label = gtk_label_new("a long line of text that would like to be very wide indeed");
         gtk_label_set_wrap(label, 1);
@@ -176,10 +179,17 @@ fun a_clamp_keeps_its_childs_size_within_its_limits() {
         let (low, high) = measured(clamp, 0);
         note("wrapping: natural {high <= 120}, minimum {low <= high}");
         note("old child freed when replaced: {lgtk_clamp_get_child(clamp) == Some(label)}");
+        // A GTK handler may capture only Sendable values: it sends, and the
+        // test notes it right after the call that freed the label.
+        let (said, heard) = Chan<string>.unbounded();
         on_finalized(label, fun(gone: GtkWidget) {
-            note("label freed");
+            let _ = said.try_send("label freed");
         });
         gtk_box_remove(holder, clamp);
+        match heard.try_recv() {
+            .Ready(m) => note(m),
+            _ => note("not freed during the call"),
+        }
         a.quit();
     });
     assert_eq(seen.get(), [
@@ -194,8 +204,8 @@ fun a_clamp_keeps_its_childs_size_within_its_limits() {
     ]);
 }
 
-@test
-fun a_clamp_places_its_child_by_its_alignment() {
+@test(integration)
+fun a_clamp_places_its_child_by_its_alignment(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -207,7 +217,7 @@ fun a_clamp_places_its_child_by_its_alignment() {
             ys
         });
     };
-    run("org.lugha.test.clamp_align", fun(a: Application) {
+    run("org.lugha.test.clamp_align", fs, net, fun(a: Application) {
         let window = gtk_application_window_new(a.handle());
         let holder = gtk_box_new(1, 0);
         gtk_window_set_child(window, holder);
@@ -223,7 +233,7 @@ fun a_clamp_places_its_child_by_its_alignment() {
             gtk_widget_allocate(clamp, 300, 60, -1, None);
             let mut b = GrapheneRect { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
             let ok = gtk_widget_compute_bounds(child, clamp, out b);
-            "{ok} at {b.x as i32},{b.y as i32} {b.width as i32}x{b.height as i32}"
+            "{ok} at {b.x.floor<i32>()},{b.y.floor<i32>()} {b.width.floor<i32>()}x{b.height.floor<i32>()}"
         };
         note("fill {at(0, 0)}");
         note("start {at(1, 1)}");

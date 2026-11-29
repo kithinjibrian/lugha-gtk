@@ -1,25 +1,29 @@
 // Builds widgets, reads their text back through GTK, and quits without
 // showing a window: a check that the bindings work on this machine.
+// `lughac run test/smoke.la`.
 import gtk { Application, Box, Button, Entry, Label, Window, run };
 
-fun main(): i32 {
-    run("org.lugha.smoke", fun(a: Application) {
+fun main(console: Console, fs: Fs, net: Net): i32 {
+    run("org.lugha.smoke", fs, net, fun(a: Application) {
         let window = Window.new(a, "Smoke", 100, 100);
         let label = Label.new("héllo");
         let button = Button.new("press");
         let entry = Entry.new();
         entry.set_text("typed");
-        let seen = Ref.new("");
-        entry.on_change(fun(text: string) {
-            seen.set(text);
+        // The entry's handler posts its text; the loop prints it after setup.
+        // Setting text clears it first, so the first change is to "".
+        let changed = a.inbox(fun(text: string) {
+            if text != "" {
+                console.println(text);
+                a.quit();
+            }
         });
+        entry.on_change(changed);
         entry.set_text("changed");
         button.set_label("pressed");
         window.set_child(Box.column([label, button, entry]));
-        println(label.text());
-        println(button.label());
-        println(entry.text());
-        println(seen.get());
-        a.quit();
+        console.println(label.text());
+        console.println(button.label());
+        console.println(entry.text());
     })
 }

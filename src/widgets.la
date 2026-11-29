@@ -1,7 +1,10 @@
-/** Windows and widgets, as Lugha types with methods; signals take closures. */
+/**
+ * Windows and widgets, as Lugha types with methods. Their signals post to an
+ * `Inbox` (`gtk.app`), whose handler, run by the loop, reacts.
+ */
 
 import raw;
-import app { Application };
+import app { Application, Inbox, Posting };
 
 /** Anything GTK can show: every widget here is one, so containers take any of them. */
 public interface Widget {
@@ -17,12 +20,32 @@ fun set_margin(w: raw.GtkWidget, px: i32) {
     raw.gtk_widget_set_margin_bottom(w, px);
 }
 
+/** Posts `letter` each time `w` emits `signal` (a signal whose handler takes only the widget). */
+fun post_on(w: raw.GtkWidget, signal: string, letter: Posting) {
+    raw.connect_widget(
+        w,
+        signal,
+        fun(x: raw.GtkWidget) {
+            letter.post();
+        },
+        0,
+    );
+}
+
 /** A top-level window of an application. */
 public struct Window {
     ptr: raw.GtkWidget,
 }
 
+impl Widget for Window {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    fun handle(self): raw.GtkWidget = self.ptr;
+}
+
 impl Window {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    public fun handle(self): raw.GtkWidget = self.ptr;
+
     /** A new window of `application`, titled `title`, `width` by `height` pixels to start with. */
     public fun new(application: Application, title: string, width: i32, height: i32): Window {
         let w = raw.gtk_application_window_new(application.handle());
@@ -40,9 +63,6 @@ impl Window {
     public fun present(self) {
         raw.gtk_window_present(self.ptr);
     }
-
-    /** The `GtkWidget *`, for `gtk.raw`. */
-    public fun handle(self): raw.GtkWidget = self.ptr;
 }
 
 /** Widgets in a row or a column, 6 pixels apart. */
@@ -50,7 +70,15 @@ public struct Box {
     ptr: raw.GtkWidget,
 }
 
+impl Widget for Box {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    fun handle(self): raw.GtkWidget = self.ptr;
+}
+
 impl Box {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    public fun handle(self): raw.GtkWidget = self.ptr;
+
     /** `children` side by side. */
     public fun row(children: Widget[]): Box = Box.laid_out(0, children);
 
@@ -70,9 +98,6 @@ impl Box {
         raw.gtk_box_append(self.ptr, child.handle());
     }
 
-    /** The `GtkWidget *`, for `gtk.raw`. */
-    public fun handle(self): raw.GtkWidget = self.ptr;
-
     /** Leaves `px` pixels of space on all four sides. */
     public fun margin(self, px: i32) {
         set_margin(self.ptr, px);
@@ -84,7 +109,15 @@ public struct Button {
     ptr: raw.GtkWidget,
 }
 
+impl Widget for Button {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    fun handle(self): raw.GtkWidget = self.ptr;
+}
+
 impl Button {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    public fun handle(self): raw.GtkWidget = self.ptr;
+
     /** A new button showing `label`. */
     public fun new(label: string): Button = Button { ptr: raw.gtk_button_new_with_label(label) };
 
@@ -96,20 +129,10 @@ impl Button {
         raw.gtk_button_set_label(self.ptr, label);
     }
 
-    /** Calls `f` each time the button is clicked. */
-    public fun on_click(self, f: fun()) {
-        raw.connect_widget(
-            self.ptr,
-            "clicked",
-            fun(b: raw.GtkWidget) {
-                f();
-            },
-            0,
-        );
+    /** Posts `msg` to `inbox` each time the button is clicked. */
+    public fun on_click<M: Sendable>(self, inbox: Inbox<M>, msg: M) {
+        post_on(self.ptr, "clicked", inbox.letter(msg));
     }
-
-    /** The `GtkWidget *`, for `gtk.raw`. */
-    public fun handle(self): raw.GtkWidget = self.ptr;
 
     /** Leaves `px` pixels of space on all four sides. */
     public fun margin(self, px: i32) {
@@ -122,7 +145,15 @@ public struct Label {
     ptr: raw.GtkWidget,
 }
 
+impl Widget for Label {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    fun handle(self): raw.GtkWidget = self.ptr;
+}
+
 impl Label {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    public fun handle(self): raw.GtkWidget = self.ptr;
+
     /** A new label showing `text`. */
     public fun new(text: string): Label = Label { ptr: raw.gtk_label_new(text) };
 
@@ -133,9 +164,6 @@ impl Label {
     public fun set_text(self, text: string) {
         raw.gtk_label_set_text(self.ptr, text);
     }
-
-    /** The `GtkWidget *`, for `gtk.raw`. */
-    public fun handle(self): raw.GtkWidget = self.ptr;
 
     /** Leaves `px` pixels of space on all four sides. */
     public fun margin(self, px: i32) {
@@ -148,7 +176,15 @@ public struct Entry {
     ptr: raw.GtkWidget,
 }
 
+impl Widget for Entry {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    fun handle(self): raw.GtkWidget = self.ptr;
+}
+
 impl Entry {
+    /** The `GtkWidget *`, for `gtk.raw`. */
+    public fun handle(self): raw.GtkWidget = self.ptr;
+
     /** A new, empty entry. */
     public fun new(): Entry = Entry { ptr: raw.gtk_entry_new() };
 
@@ -160,32 +196,29 @@ impl Entry {
         raw.gtk_editable_set_text(self.ptr, text);
     }
 
-    /** Calls `f` with the new text each time it changes. */
-    public fun on_change(self, f: fun(string)) {
+    /** Posts the new text to `inbox` each time it changes. */
+    public fun on_change(self, inbox: Inbox<string>) {
         raw.connect_widget(
             self.ptr,
             "changed",
             fun(e: raw.GtkWidget) {
-                f(raw.gtk_editable_get_text(e));
+                inbox.send(raw.gtk_editable_get_text(e));
             },
             0,
         );
     }
 
-    /** Calls `f` with the text when Enter is pressed in it. */
-    public fun on_activate(self, f: fun(string)) {
+    /** Posts the text to `inbox` when Enter is pressed in it. */
+    public fun on_activate(self, inbox: Inbox<string>) {
         raw.connect_widget(
             self.ptr,
             "activate",
             fun(e: raw.GtkWidget) {
-                f(raw.gtk_editable_get_text(e));
+                inbox.send(raw.gtk_editable_get_text(e));
             },
             0,
         );
     }
-
-    /** The `GtkWidget *`, for `gtk.raw`. */
-    public fun handle(self): raw.GtkWidget = self.ptr;
 
     /** Leaves `px` pixels of space on all four sides. */
     public fun margin(self, px: i32) {

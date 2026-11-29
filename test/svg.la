@@ -1,6 +1,5 @@
 // SVG pictures: an SVG loads with system fonts only, has the size it says, a
 // broken one is refused, and a picture and an image show one. Needs a display.
-import std.env;
 import gtk {
     Application,
     g_bytes_new,
@@ -21,26 +20,26 @@ import gtk {
 
 fun load(text: string): string {
     let bytes = text.to_bytes();
-    let block = g_bytes_new(bytes, bytes.len as u64);
+    let block = g_bytes_new(bytes, bytes.len.truncate<u64>());
     let svg = lgtk_svg_load(block);
     g_bytes_unref(block);
     match svg {
-        Some(s) => {
+        .Some(s) => {
             let out = "{gtk_svg_get_intrinsic_width(s)}x{gtk_svg_get_intrinsic_height(s)} features {gtk_svg_get_features(s)}";
             gtk_svg_unref(s);
             out
         }
-        None => "refused",
+        .None => "refused",
     }
 }
 
-@test
-fun svgs_load_safely_and_show() {
+@test(integration)
+fun svgs_load_safely_and_show(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
     let seen: Ref<string[]> = Ref.new([]);
-    run("org.lugha.test.svg", fun(a: Application) {
+    run("org.lugha.test.svg", fs, net, fun(a: Application) {
         let mut out: string[] = [];
         out.push(
             load(
@@ -54,16 +53,16 @@ fun svgs_load_safely_and_show() {
             load("<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10'><blink/></svg>"),
         );
         let bytes = "<svg xmlns='http://www.w3.org/2000/svg' width='8' height='8'/>".to_bytes();
-        let block = g_bytes_new(bytes, bytes.len as u64);
+        let block = g_bytes_new(bytes, bytes.len.truncate<u64>());
         let picture = gtk_picture_new();
         let image = gtk_image_new_from_icon_name("");
         match lgtk_svg_load(block) {
-            Some(s) => {
+            .Some(s) => {
                 gtk_picture_set_svg(picture, Some(s));
                 gtk_image_set_from_svg(image, Some(s));
                 gtk_svg_unref(s);
             }
-            None => {}
+            .None => {}
         }
         g_bytes_unref(block);
         out.push(

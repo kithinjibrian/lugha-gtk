@@ -1,7 +1,6 @@
 // A text view and its buffer: text set and read back (with the C copy
 // freed), the cursor read and placed, "changed" firing, word wrapping. Needs
 // a display.
-import std.env;
 import gtk {
     Application,
     GtkTextBuffer,
@@ -27,8 +26,8 @@ fun text_of(buffer: GtkTextBuffer): string {
     s
 }
 
-@test
-fun a_text_view_reads_back_and_moves_its_cursor() {
+@test(integration)
+fun a_text_view_reads_back_and_moves_its_cursor(env: Env, fs: Fs, net: Net) {
     if env.get("DISPLAY").is_none() && env.get("WAYLAND_DISPLAY").is_none() {
         skip("no display");
     }
@@ -40,7 +39,10 @@ fun a_text_view_reads_back_and_moves_its_cursor() {
             ys
         });
     };
-    run("org.lugha.test.textview", fun(a: Application) {
+    run("org.lugha.test.textview", fs, net, fun(a: Application) {
+        // A GTK handler may capture only Sendable values: it posts, and the
+        // loop notes it after setup returns.
+        let notes = a.inbox(note);
         let view = gtk_text_view_new();
         gtk_text_view_set_wrap_mode(view, 3);
         note("wrap {gtk_text_view_get_wrap_mode(view)}");
@@ -49,7 +51,7 @@ fun a_text_view_reads_back_and_moves_its_cursor() {
             buffer,
             "changed",
             fun(b: GtkTextBuffer) {
-                note("changed: {text_of(b)}");
+                notes.send("changed: {text_of(b)}");
             },
             0,
         );
@@ -61,5 +63,5 @@ fun a_text_view_reads_back_and_moves_its_cursor() {
         note("cursor {lgtk_text_cursor(buffer)}");
         a.quit();
     });
-    assert_eq(seen.get(), ["wrap 3", "changed: héllo\nworld", "cursor 3", "cursor 11"]);
+    assert_eq(seen.get(), ["wrap 3", "cursor 3", "cursor 11", "changed: héllo\nworld"]);
 }

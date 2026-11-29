@@ -1,16 +1,26 @@
-// A window with a button that counts its clicks.
+// A window with a button that counts its clicks. The button's handler posts
+// `Msg.Add` to an inbox; the loop hands it to the code that owns the label.
 import gtk { Application, Box, Button, Label, Window, run };
 
-fun main(): i32 {
-    run("org.lugha.counter", fun(a: Application) {
+enum Msg {
+    Add,
+}
+
+fun main(fs: Fs, net: Net): i32 {
+    run("org.lugha.counter", fs, net, fun(a: Application) {
         let window = Window.new(a, "Counter", 320, 160);
         let label = Label.new("0");
         let button = Button.new("add one");
         let count = Ref.new(0);
-        button.on_click(fun() {
-            count.update(fun(n) = n + 1);
-            label.set_text("{count.get()}");
+        let inbox = a.inbox(fun(m: Msg) {
+            match m {
+                .Add => {
+                    count.update(fun(n) = n + 1);
+                    label.set_text("{count.get()}");
+                }
+            }
         });
+        button.on_click(inbox, Msg.Add);
         let content = Box.column([label, button]);
         content.margin(24);
         window.set_child(content);
